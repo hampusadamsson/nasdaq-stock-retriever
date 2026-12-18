@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net/http"
+	"net/http/httptest"
 	"strconv"
 	"strings"
 	"testing"
@@ -80,6 +82,27 @@ func TestRetrieveSpecific(t *testing.T) {
 func TestRetrieveSpecific2(t *testing.T) {
 	a, b := getFirstFloatNotZero("123,1232.123")
 	fmt.Println(a, b)
+}
+
+// Akamai fronts api.nasdaq.com and resets the stream (HTTP/2 INTERNAL_ERROR)
+// for stale browser fingerprints, so the request headers are part of the
+// contract, not cosmetics.
+func TestRetrieveStocksSendsCurrentBrowserFingerprint(t *testing.T) {
+	var got http.Header
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = r.Header.Clone()
+		_, _ = w.Write([]byte(`{"data":{"instrumentListing":{"rows":[]}}}`))
+	}))
+	defer srv.Close()
+
+	rows, err := retrieveStocks(srv.URL)
+	require.NoError(t, err)
+	assert.Empty(t, rows)
+
+	assert.Equal(t, userAgent, got.Get("User-Agent"))
+	assert.Contains(t, got.Get("User-Agent"), "Chrome/1")
+	assert.NotContains(t, got.Get("User-Agent"), "Chrome/101")
+	assert.Equal(t, "application/json, text/plain, */*", got.Get("Accept"))
 }
 
 func getFirstFloatNotZero(values ...string) (float64, error) {
